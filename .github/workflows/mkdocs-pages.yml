@@ -2,6 +2,11 @@ name: EEG Neurolyze documentation (MkDocs / Pages)
 
 on:
   workflow_dispatch:
+    inputs:
+      storage-approved:
+        description: Confirm storage below 75% and approve this deployment only
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -50,18 +55,18 @@ jobs:
           test ! -e site/Complete-Implementation-Specification/index.html
           ! find site -type f \( -iname '*.edf' -o -iname '*.eegz' -o -iname '*.vhdr' -o -iname '*.vmrk' \) | grep -q .
       - name: Check Pages storage budget
-        if: vars.ACTIONS_STORAGE_APPROVED == 'true'
+        if: github.event_name == 'workflow_dispatch' && inputs.storage-approved && github.run_attempt == 1
         run: |
-          python -c 'from pathlib import Path; s=sum(p.stat().st_size for p in Path("site").rglob("*") if p.is_file()); assert s <= 50*1024**2, s'
+          python -c 'from pathlib import Path; s=sum(p.stat().st_size for p in Path("site").rglob("*") if p.is_file()); raise SystemExit(0 if s <= 50*1024**2 else f"Pages exceeds 50 MiB: {s}")'
       - name: Upload Pages artifact
-        if: vars.ACTIONS_STORAGE_APPROVED == 'true'
+        if: github.event_name == 'workflow_dispatch' && inputs.storage-approved && github.run_attempt == 1
         uses: actions/upload-pages-artifact@v4
         with:
           path: ./site
           retention-days: 1
 
   deploy:
-    if: github.ref == 'refs/heads/main' && vars.ACTIONS_STORAGE_APPROVED == 'true'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.storage-approved && github.run_attempt == 1
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
