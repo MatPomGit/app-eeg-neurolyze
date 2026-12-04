@@ -28,7 +28,8 @@ def compare_sequential_sources(ble_jsonl: Path, brainflow_eegz: Path) -> dict[st
     )
     metadata = eeg.metadata
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "diagnostic_codes": ["UNVERIFIED_TIMING"],
         "comparison_mode": "independent_sequential_sessions_not_aligned",
         "data_sources": ["raw_ble_notification_jsonl", "brainflow_eegz"],
         "simulated_or_measured_eeg": metadata.get("data_status", "unknown"),

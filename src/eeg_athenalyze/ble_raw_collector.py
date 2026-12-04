@@ -18,6 +18,14 @@ CONTROL_UUID = "273e0001-4c4d-454d-96be-f03bac821358"
 ALLOWED_PRESETS = ("p21", "p1035", "p1041")
 
 
+class BLECaptureError(RuntimeError):
+    """Known capture failure with a stable code and original local diagnostic."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
+
 def frame_control_command(command: str) -> bytes:
     """BrainFlow/BlueMuse length-prefixed ASCII command with terminal LF."""
     if command not in {"v6", "s", "h", "dc001", "L1", *ALLOWED_PRESETS}:
@@ -56,6 +64,10 @@ async def collect(
         bleak_client, bleak_scanner = BleakClient, BleakScanner
     matches = [d for d in await bleak_scanner.discover(timeout=discovery_timeout)
                if d.name == name]
+    if not matches:
+        raise BLECaptureError(
+            "DEVICE_NOT_FOUND", f"Expected one device named {name!r}, found 0"
+        )
     if len(matches) != 1:
         raise RuntimeError(f"Expected one device named {name!r}, found {len(matches)}")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -74,7 +86,10 @@ async def collect(
         if not characteristics:
             raise RuntimeError("No notifiable Athena data characteristic found")
         if start_stream and CONTROL_UUID not in available:
-            raise RuntimeError("Control GATT characteristic missing; no commands sent")
+            raise BLECaptureError(
+                "GATT_CONTROL_MISSING",
+                "Control GATT characteristic missing; no commands sent",
+            )
         with output.open("x", encoding="utf-8", newline="\n") as stream:
             def on_data(sender, data):
                 nonlocal captured
@@ -120,7 +135,10 @@ async def collect(
                         except Exception:
                             pass
     if captured == 0:
-        raise RuntimeError("No BLE notifications received; empty raw journal retained")
+        raise BLECaptureError(
+            "CONNECTED_NO_NOTIFICATIONS",
+            "No BLE notifications received; empty raw journal retained",
+        )
     return {"path": str(output), "notification_count": captured,
             "notifiable_characteristics": characteristics,
             "source_clock": "host_monotonic_callback_not_device",
@@ -144,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
                                      discovery_timeout=args.discovery_timeout,
                                      start_stream=args.start_stream,
                                      preset=args.preset, low_latency=args.low_latency))
+    except BLECaptureError as exc:
+        parser.exit(1, f"BLE capture failed [{exc.code}]: {exc}\\n")
     except (OSError, RuntimeError, ValueError) as exc:
         parser.exit(1, f"BLE capture failed: {exc}\n")
     print(json.dumps(result, indent=2))

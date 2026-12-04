@@ -35,6 +35,8 @@ class SequentialBackendTests(unittest.TestCase):
             root = Path(directory)
             ble, eegz = self.make_inputs(root)
             report = compare_sequential_sources(ble, eegz)
+            self.assertEqual(report["schema_version"], 2)
+            self.assertEqual(report["diagnostic_codes"], ["UNVERIFIED_TIMING"])
             self.assertEqual(report["ble"]["primary_frame_count"], 1)
             self.assertEqual(report["ble"]["nominal_eeg_sample_positions"], 4)
             self.assertEqual(report["brainflow"]["sample_count"], 2)
