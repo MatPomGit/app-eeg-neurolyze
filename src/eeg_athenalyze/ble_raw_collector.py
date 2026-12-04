@@ -163,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
                                      start_stream=args.start_stream,
                                      preset=args.preset, low_latency=args.low_latency))
     except BLECaptureError as exc:
-        parser.exit(1, f"BLE capture failed [{exc.code}]: {exc}\\n")
+        parser.exit(1, f"BLE capture failed [{exc.code}]: {exc}\n")
     except (OSError, RuntimeError, ValueError) as exc:
         parser.exit(1, f"BLE capture failed: {exc}\n")
     print(json.dumps(result, indent=2))
