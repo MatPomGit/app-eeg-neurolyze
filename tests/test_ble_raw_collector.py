@@ -1,13 +1,16 @@
 """Mock BLE tests, with no physical hardware access."""
 import asyncio
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from eeg_athenalyze.ble_raw_collector import (
-    collect, frame_control_command, CONTROL_UUID,
+    BLECaptureError, collect, frame_control_command, main, CONTROL_UUID,
 )
 from eeg_athenalyze.ble_notification_qc import SENSOR_SUFFIXES
 
@@ -79,11 +82,68 @@ class RawCollectorTests(unittest.TestCase):
     def test_zero_notifications_preserves_empty_raw_file(self):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "empty.jsonl"
-            with self.assertRaisesRegex(RuntimeError, "No BLE notifications"):
+            with self.assertRaisesRegex(BLECaptureError, "No BLE notifications") as caught:
                 asyncio.run(collect(output, name="MuseS-TEST", duration=0.001,
                                     bleak_client=QuietClient, bleak_scanner=Scanner))
+            self.assertEqual(caught.exception.code, "CONNECTED_NO_NOTIFICATIONS")
             self.assertTrue(output.exists())
             self.assertEqual(output.stat().st_size, 0)
+
+    def test_discovery_and_missing_control_codes(self):
+        class EmptyScanner:
+            @staticmethod
+            async def discover(timeout):
+                return []
+
+        class MissingControlClient(Client):
+            def __init__(self, device, timeout):
+                super().__init__(device, timeout)
+                self.services[0].characteristics.pop()
+
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "raw.jsonl"
+            for scanner, client, code in (
+                (EmptyScanner, Client, "DEVICE_NOT_FOUND"),
+                (Scanner, MissingControlClient, "GATT_CONTROL_MISSING"),
+            ):
+                with self.subTest(code=code):
+                    with self.assertRaises(BLECaptureError) as caught:
+                        asyncio.run(collect(
+                            output, name="MuseS-TEST", duration=0.001,
+                            bleak_client=client, bleak_scanner=scanner,
+                            start_stream=True,
+                        ))
+                    self.assertEqual(caught.exception.code, code)
+                    self.assertFalse(output.exists())
+
+    def test_ambiguous_discovery_is_not_device_not_found(self):
+        class DuplicateScanner:
+            @staticmethod
+            async def discover(timeout):
+                return [SimpleNamespace(name="MuseS-TEST") for _ in range(2)]
+
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "raw.jsonl"
+            with self.assertRaisesRegex(RuntimeError, "found 2") as caught:
+                asyncio.run(collect(
+                    output, name="MuseS-TEST", duration=0.001,
+                    bleak_client=Client, bleak_scanner=DuplicateScanner,
+                ))
+            self.assertNotIsInstance(caught.exception, BLECaptureError)
+            self.assertFalse(output.exists())
+
+    def test_cli_preserves_code_message_and_exit_status(self):
+        stderr = StringIO()
+        with patch(
+            "eeg_athenalyze.ble_raw_collector.collect",
+            side_effect=BLECaptureError("DEVICE_NOT_FOUND", "found 0"),
+        ), redirect_stderr(stderr), self.assertRaises(SystemExit) as caught:
+            main(["--name", "MuseS-TEST", "--output", "unused.jsonl"])
+        self.assertEqual(caught.exception.code, 1)
+        self.assertEqual(
+            stderr.getvalue(),
+            "BLE capture failed [DEVICE_NOT_FOUND]: found 0\n",
+        )
 
     def test_invalid_parameters_fail_before_io(self):
         with tempfile.TemporaryDirectory() as folder:
