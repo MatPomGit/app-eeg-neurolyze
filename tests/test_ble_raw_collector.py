@@ -1,13 +1,16 @@
 """Mock BLE tests, with no physical hardware access."""
 import asyncio
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from eeg_athenalyze.ble_raw_collector import (
-    BLECaptureError, collect, frame_control_command, CONTROL_UUID,
+    BLECaptureError, collect, frame_control_command, main, CONTROL_UUID,
 )
 from eeg_athenalyze.ble_notification_qc import SENSOR_SUFFIXES
 
@@ -112,6 +115,35 @@ class RawCollectorTests(unittest.TestCase):
                         ))
                     self.assertEqual(caught.exception.code, code)
                     self.assertFalse(output.exists())
+
+    def test_ambiguous_discovery_is_not_device_not_found(self):
+        class DuplicateScanner:
+            @staticmethod
+            async def discover(timeout):
+                return [SimpleNamespace(name="MuseS-TEST") for _ in range(2)]
+
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "raw.jsonl"
+            with self.assertRaisesRegex(RuntimeError, "found 2") as caught:
+                asyncio.run(collect(
+                    output, name="MuseS-TEST", duration=0.001,
+                    bleak_client=Client, bleak_scanner=DuplicateScanner,
+                ))
+            self.assertNotIsInstance(caught.exception, BLECaptureError)
+            self.assertFalse(output.exists())
+
+    def test_cli_preserves_code_message_and_exit_status(self):
+        stderr = StringIO()
+        with patch(
+            "eeg_athenalyze.ble_raw_collector.collect",
+            side_effect=BLECaptureError("DEVICE_NOT_FOUND", "found 0"),
+        ), redirect_stderr(stderr), self.assertRaises(SystemExit) as caught:
+            main(["--name", "MuseS-TEST", "--output", "unused.jsonl"])
+        self.assertEqual(caught.exception.code, 1)
+        self.assertEqual(
+            stderr.getvalue(),
+            "BLE capture failed [DEVICE_NOT_FOUND]: found 0\n",
+        )
 
     def test_invalid_parameters_fail_before_io(self):
         with tempfile.TemporaryDirectory() as folder:

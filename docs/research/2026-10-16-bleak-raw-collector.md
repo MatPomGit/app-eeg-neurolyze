@@ -38,6 +38,20 @@ After a capture, analyze without altering raw bytes:
 
 The QC report contains counts and host clock intervals, no payload bytes. **Do not interpret zero notifications as zero device samples or clock calibration.** Physical work requires operator approval and on-device GATT logging; these tests only validate the software behavior with mock clients.
 
+## Diagnostic codes
+
+The CLI exits with status 1 and preserves the original local diagnostic:
+`BLE capture failed [CODE]: message`. Confirmed conditions have stable codes:
+
+- `DEVICE_NOT_FOUND`: discovery returned zero exact name matches.
+- `GATT_CONTROL_MISSING`: explicit streaming requested, but the control
+  characteristic was absent from the discovered GATT inventory.
+- `CONNECTED_NO_NOTIFICATIONS`: connected capture completed without callbacks.
+
+Multiple name matches, disconnection and other ambiguous failures retain their
+original errors without guessing a cause. No code establishes physical packet
+loss or validated device timing. Keep original diagnostics local.
+
 ## Follow-up
 
 - Verify exact start/stop sequence and GATT write response semantics against installed BrainFlow and actual firmware (#49, #53).

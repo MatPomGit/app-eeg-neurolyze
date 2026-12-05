@@ -14,6 +14,11 @@ Inputs must exist. The module validates the original EEGZ archive checksum throu
 
 ## Outputs and limits
 
+Schema version 2 retains all version 1 fields and adds `diagnostic_codes`,
+which contains `UNVERIFIED_TIMING` for independent sessions. Consumers that
+validate the version strictly must accept version 2 explicitly. Existing
+reports are not rewritten.
+
 - Raw BLE: notification, valid/invalid frame, EEG TAG and primary frame counts, nominal EEG time positions, host callback span and greatest callback gap.
 - BrainFlow: channel labels, number of returned EEG samples, nominal sample frequency, source timestamp span and duplicate/backward timestamp counts.
 - The report does **not** include raw BLE bytes, EEG values, source file names, participant identifiers or inferred firmware version.
