@@ -42,6 +42,8 @@ class SequentialBackendTests(unittest.TestCase):
             self.assertEqual(report["brainflow"]["sample_count"], 2)
             self.assertEqual(report["brainflow"]["duplicate_adjacent_source_timestamps"], 1)
             self.assertIsNone(report["comparison"]["packet_loss_estimate"])
+            for key in ("inter_backend_clock_drift_ppm", "inter_backend_latency_seconds", "sample_alignment_error"):
+                self.assertIsNone(report["comparison"][key])
             self.assertFalse(report["comparison"]["same_session"])
             self.assertFalse(report["comparison"]["physical_timing_verified"])
             output = root / "comparison.json"

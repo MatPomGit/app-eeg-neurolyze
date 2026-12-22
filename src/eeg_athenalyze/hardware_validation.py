@@ -17,7 +17,7 @@ def assess_archive(source: Path, report: Path) -> dict[str, object]:
         raise ValueError("Not a Muse S Athena recording")
     if report.exists():
         raise FileExistsError(f"Report already exists: {report}")
-    from statistics import median
+    from statistics import median, pstdev
 
     times = recording.timestamps_seconds
     fs = recording.sample_rate_hz
@@ -65,6 +65,7 @@ def assess_archive(source: Path, report: Path) -> dict[str, object]:
         "recording_elapsed_seconds": duration,
         "gap_threshold_seconds": gap_threshold,
         "suspected_long_intervals": gap_count,
+        "source_interval_std_seconds": pstdev(differences) if differences else None,
         "largest_interval_seconds": max(differences) if differences else None,
         "channel_ranges_uv": channel_ranges,
         "checks": checks,

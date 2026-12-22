@@ -34,7 +34,11 @@ def summarize_notification_journal(source: Path) -> dict[str, object]:
     primary_by_characteristic: Counter[str] = Counter()
     prev_time = None
     longest_host_gap = 0.0
+    interval_count = 0
+    interval_mean = interval_m2 = 0.0
     first_time = last_time = None
+    first_eeg = last_eeg = None
+    largest_eeg_gap = 0.0
     with Path(source).open("rb") as stream:
         for line in stream:
             total += 1
@@ -63,7 +67,13 @@ def summarize_notification_journal(source: Path) -> dict[str, object]:
             if first_time is None:
                 first_time = t
             if prev_time is not None:
-                longest_host_gap = max(longest_host_gap, t - prev_time)
+                delta = t - prev_time
+                longest_host_gap = max(longest_host_gap, delta)
+                # Online population variance; preserve bounded memory.
+                interval_count += 1
+                residual = delta - interval_mean
+                interval_mean += residual / interval_count
+                interval_m2 += residual * (delta - interval_mean)
             prev_time = last_time = t
             by_characteristic[characteristic] += 1
             try:
@@ -84,6 +94,12 @@ def summarize_notification_journal(source: Path) -> dict[str, object]:
                 primary_by_characteristic[characteristic] += 1
                 primary_indices.append(int.from_bytes(raw[offset + 1:offset + 3], "little"))
                 offset += frame_length
+            if any(p.tag in (0x11, 0x12) for p in parsed):
+                if first_eeg is None:
+                    first_eeg = t
+                if last_eeg is not None:
+                    largest_eeg_gap = max(largest_eeg_gap, t - last_eeg)
+                last_eeg = t
             eeg_tag_count += sum(p.tag in (0x11, 0x12) for p in parsed)
             nominal_eeg_sample_positions += sum(4 if p.tag == 0x11 else 2 if p.tag == 0x12 else 0 for p in parsed)
             tags.update(f"0x{packet.tag:02x}" for packet in parsed)
@@ -96,11 +112,15 @@ def summarize_notification_journal(source: Path) -> dict[str, object]:
         "primary_frame_count": primary_frame_count,
         "primary_frames_by_characteristic": dict(sorted(primary_by_characteristic.items())),
         "eeg_tag_count": eeg_tag_count,
+        "first_eeg_host_seconds": first_eeg,
+        "last_eeg_host_seconds": last_eeg,
+        "largest_eeg_host_gap_seconds": largest_eeg_gap if first_eeg != last_eeg else None,
         "nominal_eeg_sample_positions": nominal_eeg_sample_positions,
         "adjacent_repeated_primary_indices": sum(a == b for a, b in zip(primary_indices, primary_indices[1:])),
         "characteristic_notifications": dict(sorted(by_characteristic.items())),
         "first_host_monotonic_seconds": first_time,
         "last_host_monotonic_seconds": last_time,
+        "host_notification_interval_std_seconds": math.sqrt(max(0.0, interval_m2 / interval_count)) if interval_count else None,
         "largest_host_notification_gap_seconds": longest_host_gap if total > 1 else None,
         "first_parsed_packet_index": primary_indices[0] if primary_indices else None,
         "last_parsed_packet_index": primary_indices[-1] if primary_indices else None,

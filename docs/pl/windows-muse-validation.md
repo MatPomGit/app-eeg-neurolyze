@@ -41,3 +41,14 @@ Raport **nie potwierdza** dokładności zegara sprzętowego, braku strat pakiet�
 - Udokumentowany wynik rzeczywistego testu wraz z wersją oprogramowania, bez danych identyfikujących.
 
 **Nie oznaczaj M03 jako sprzętowo zweryfikowanego bez wykonania powyższej procedury na fizycznej opasce.**
+
+## Pomiar własny EO/EC jednym poleceniem
+
+W katalogu repozytorium po instalacji środowiska uruchom:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[muse]"
+.\.venv\Scripts\python.exe -m eeg_athenalyze.collect_author_eeg --consent
+```
+
+Załóż opaskę i postępuj według komunikatów. Stabilizacja 30 s, EO 120 s, przerwa 30 s, EC 120 s; EO i EC to dwa osobne połączenia i pliki EEGZ. Wyniki trafiają wyłącznie do lokalnego `$HOME/EEG-Neurolyze/measurements`. Nie ma automatycznego wysyłania danych ani symulacji w razie awarii. Przed każdym blokiem zapisz ocenę osadzenia elektrod oraz zmianę ich położenia. Brak potwierdzenia kontaktu, przerwa w znacznikach czasu przekraczająca 100 ms lub stała amplituda kanału powodują odrzucenie wstępnej kontroli programowej, przy zachowaniu pliku. Jest to ocena operatora, a nie pomiar impedancji. Zachowaj manifest i raporty QC oraz wszystkie pliki częściowe. Nawet pomyślna kontrola wymaga oceny fizycznej przed porównaniem EO/EC. Zobacz [procedurę M03](../research/2026-10-16-athena-hardware-validation-runbook.md). Dane nie są podstawą oceny klinicznej ani potwierdzenia urządzenia.
