@@ -44,9 +44,10 @@ class CollectorTests(unittest.TestCase):
                                         for i in range(4)}}
     def test_brainflow_qc_rejects_partial_and_contact_artifacts(self):
         report = self.brainflow_report()
-        self.assertEqual(screen_capture("brainflow-eo", 120, report)["status"],
+        self.assertEqual(screen_capture("brainflow-eo", 120, report, {"observed_contact": "adequate"})["status"],
                          "SCREEN_PASS_REVIEW_REQUIRED")
-        self.assertFalse(screen_capture("brainflow-eo", 120, report)["hardware_validated"])
+        self.assertFalse(screen_capture("brainflow-eo", 120, report, {"observed_contact": "adequate"})["hardware_validated"])
+        self.assertIn("operator_contact_not_confirmed", screen_capture("brainflow-eo", 120, report)["reasons"])
         partial = dict(report, recording_elapsed_seconds=90)
         self.assertIn("incomplete_time_span", screen_capture("brainflow-eo", 120, partial)["reasons"])
         artifact = dict(report, channel_ranges_uv={
@@ -60,7 +61,7 @@ class CollectorTests(unittest.TestCase):
         gap = dict(report, suspected_long_intervals=1, largest_interval_seconds=0.3)
         self.assertIn("large_source_timestamp_gap", screen_capture("brainflow-eo", 120, gap)["reasons"])
         report["channel_ranges_uv"]["0"]["maximum_uv"] = -10
-        self.assertIn("flat_or_invalid_channel:0", screen_capture("brainflow-eo", 120, report)["reasons"])
+        self.assertIn("flat_or_invalid_channel:0", screen_capture("brainflow-eo", 120, report, {"observed_contact": "adequate"})["reasons"])
         malformed = dict(self.brainflow_report(), suspected_long_intervals=-1)
         self.assertIn("suspected_timestamp_gaps", screen_capture("brainflow-eo", 120, malformed)["reasons"])
 
@@ -99,12 +100,15 @@ class CollectorTests(unittest.TestCase):
 
     def test_m03_host_clock_is_not_packet_loss(self):
         report = {"notification_count": 601, "parsed_notification_count": 601,
-                  "eeg_tag_count": 50, "first_host_monotonic_seconds": 100.,
+                  "eeg_tag_count": 50,
+                  "first_eeg_host_seconds": 100., "last_eeg_host_seconds": 160.,
+                  "largest_eeg_host_gap_seconds": 0.1, "first_host_monotonic_seconds": 100.,
                   "last_host_monotonic_seconds": 160.,
                   "largest_host_notification_gap_seconds": 0.1}
         passed = screen_capture("ble-01", 60, report)
         self.assertEqual(passed["status"], "SCREEN_PASS_REVIEW_REQUIRED")
         self.assertIsNone(passed["packet_loss_fraction"])
+        self.assertIn("incomplete_eeg_receive_span", screen_capture("ble-01", 60, dict(report, last_eeg_host_seconds=100.))["reasons"])
         partial = dict(report, last_host_monotonic_seconds=110.)
         self.assertIn("incomplete_receive_span", screen_capture("ble-01", 60, partial)["reasons"])
         bad = dict(report, largest_host_notification_gap_seconds=0.5)
