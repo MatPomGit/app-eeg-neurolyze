@@ -120,7 +120,7 @@ def screen_capture(run: str, duration: int, report: dict,
                 low, high = values.get("minimum_uv"), values.get("maximum_uv")
                 if not finite_number(low) or not finite_number(high) or high <= low:
                     reasons.append(f"flat_or_invalid_channel:{channel}")
-        if contact is not None and contact.get("observed_contact") != "adequate":
+        if run in ("brainflow-eo", "brainflow-ec") and (not isinstance(contact, dict) or contact.get("observed_contact") != "adequate"):
             reasons.append("operator_contact_not_confirmed")
     else:
         total = report.get("notification_count")
@@ -130,6 +130,13 @@ def screen_capture(run: str, duration: int, report: dict,
         if run != "ble-passive":
             if type(report.get("eeg_tag_count")) is not int or report["eeg_tag_count"] <= 0:
                 reasons.append("no_eeg_tags")
+            eeg_first = report.get("first_eeg_host_seconds")
+            eeg_last = report.get("last_eeg_host_seconds")
+            eeg_gap = report.get("largest_eeg_host_gap_seconds")
+            if not finite_number(eeg_first) or not finite_number(eeg_last) or eeg_last - eeg_first < duration * QC_POLICY["minimum_duration_fraction"]:
+                reasons.append("incomplete_eeg_receive_span")
+            if not finite_number(eeg_gap) or not 0 <= eeg_gap <= QC_POLICY["maximum_host_gap_seconds"]:
+                reasons.append("large_eeg_callback_gap")
             first = report.get("first_host_monotonic_seconds")
             last = report.get("last_host_monotonic_seconds")
             if not finite_number(first) or not finite_number(last) or not math.isfinite(last - first) or last - first < duration * QC_POLICY["minimum_duration_fraction"]:
@@ -223,8 +230,12 @@ def run_session(protocol: str, name: str, serial: str, root: Path) -> int:
                      "status": "RUNNING", "file": output.name}
             manifest["attempts"].append(entry)
             write_manifest(folder, manifest)
-            code = command(acquisition_args(label, duration, output, name, serial),
-                           folder / (label + ".log"), duration + 120)
+            try:
+                code = command(acquisition_args(label, duration, output, name, serial),
+                               folder / (label + ".log"), duration + 120)
+            except subprocess.TimeoutExpired:
+                code = None
+                entry["error_type"] = "TimeoutExpired"
             entry.update(exit_code=code, ended_utc=utc())
             entry["status"] = "CAPTURE_COMPLETE_QC_PENDING" if code == 0 and output.is_file() else "FAILED"
             write_manifest(folder, manifest)
@@ -243,14 +254,16 @@ def run_session(protocol: str, name: str, serial: str, root: Path) -> int:
                         json.dumps(screening, indent=2, allow_nan=False), encoding="utf-8")
                     entry["screen_status"] = screening["status"]
                     entry["screen_reasons"] = screening["reasons"]
-                    if entry["status"] == "CAPTURE_COMPLETE_QC_PENDING":
+                    if label == "ble-passive" and code == 1 and report.get("notification_count") == 0 and "CONNECTED_NO_NOTIFICATIONS" in (folder / (label + ".log")).read_text(encoding="utf-8", errors="replace"):
+                        entry["status"] = "PASSIVE_NO_NOTIFICATIONS_OBSERVED"
+                    elif entry["status"] == "CAPTURE_COMPLETE_QC_PENDING":
                         entry["status"] = ("CAPTURE_COMPLETE_REVIEW_PENDING"
                                            if not screening["reasons"] else "QC_REJECTED_RETAINED")
                 except (OSError, RuntimeError, ValueError) as exc:
                     entry["qc_error_type"] = type(exc).__name__
                     if entry["status"] == "CAPTURE_COMPLETE_QC_PENDING":
                         entry["status"] = "QC_ERROR_RETAINED"
-            if entry["status"] != "CAPTURE_COMPLETE_REVIEW_PENDING":
+            if entry["status"] not in ("CAPTURE_COMPLETE_REVIEW_PENDING", "PASSIVE_NO_NOTIFICATIONS_OBSERVED"):
                 failed = True
             write_manifest(folder, manifest)
             print(f"{label}: {entry['status']}", flush=True)
