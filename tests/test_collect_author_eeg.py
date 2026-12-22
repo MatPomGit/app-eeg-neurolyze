@@ -1,5 +1,6 @@
 """Offline protocol and argument tests. No real device is accessed."""
 import json
+import subprocess
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -113,6 +114,57 @@ class CollectorTests(unittest.TestCase):
         self.assertIn("incomplete_receive_span", screen_capture("ble-01", 60, partial)["reasons"])
         bad = dict(report, largest_host_notification_gap_seconds=0.5)
         self.assertIn("large_host_callback_gap", screen_capture("ble-01", 60, bad)["reasons"])
+
+    def test_m03_passive_empty_timeout_and_pair_disposition(self):
+        def fake_command(args, log, timeout):
+            log.write_text("fixture", encoding="utf-8")
+            if "--output" not in args:
+                return 0
+            output = Path(args[args.index("--output") + 1])
+            if output.stem == "ble-passive":
+                output.touch()
+                log.write_text("CONNECTED_NO_NOTIFICATIONS", encoding="utf-8")
+                return 1
+            output.write_bytes(b"fixture")
+            if output.stem == "ble-02":
+                raise subprocess.TimeoutExpired(args, timeout)
+            return 0
+
+        def ble_report(output):
+            if output.stem == "ble-passive":
+                return {"notification_count": 0, "parsed_notification_count": 0}
+            return {"notification_count": 601, "parsed_notification_count": 601,
+                    "eeg_tag_count": 601, "first_eeg_host_seconds": 100.,
+                    "last_eeg_host_seconds": 160., "largest_eeg_host_gap_seconds": 0.1,
+                    "first_host_monotonic_seconds": 100., "last_host_monotonic_seconds": 160.,
+                    "largest_host_notification_gap_seconds": 0.1}
+
+        with tempfile.TemporaryDirectory() as root:
+            with patch("eeg_athenalyze.collect_author_eeg.version", return_value="fixture"), \
+                 patch("eeg_athenalyze.collect_author_eeg.subprocess.run", side_effect=[
+                     SimpleNamespace(returncode=0, stdout="test-sha"),
+                     SimpleNamespace(returncode=0, stdout="")]), \
+                 patch("eeg_athenalyze.collect_author_eeg.command", side_effect=fake_command), \
+                 patch("builtins.input", return_value=""), \
+                 patch("eeg_athenalyze.ble_notification_qc.summarize_notification_journal", side_effect=ble_report), \
+                 patch("eeg_athenalyze.hardware_validation.assess_archive", return_value=self.brainflow_report()), \
+                 patch("eeg_athenalyze.backend_comparison.write_comparison") as compare:
+                self.assertEqual(run_session("m03", "Muse", "", Path(root)), 1)
+            folder = next(Path(root).iterdir())
+            manifest = json.loads((folder / "manifest.json").read_text())
+            self.assertEqual(manifest["status"], "INCOMPLETE")
+            self.assertEqual(len(manifest["attempts"]), 7)
+            self.assertEqual(manifest["attempts"][0]["status"], "PASSIVE_NO_NOTIFICATIONS_OBSERVED")
+            timed_out = manifest["attempts"][3]
+            self.assertEqual(timed_out["error_type"], "TimeoutExpired")
+            self.assertEqual(timed_out["status"], "FAILED")
+            self.assertEqual(timed_out["sha256"], manifest["artifacts"]["ble-02.jsonl"])
+            self.assertEqual([p["status"] for p in manifest["m03_pairs"]],
+                             ["INDEPENDENT_DIAGNOSTICS_ONLY",
+                              "NOT_COMPARED_SCREEN_OR_CAPTURE_FAILED",
+                              "INDEPENDENT_DIAGNOSTICS_ONLY"])
+            self.assertEqual(compare.call_count, 2)
+            self.assertFalse(manifest["m03_sample_alignment_verified"])
 
     @patch("eeg_athenalyze.collect_author_eeg.run_session")
     def test_consent_and_name_required(self, run):
