@@ -209,7 +209,7 @@ def run_session(protocol: str, name: str, serial: str, root: Path) -> int:
                 entry["screen_reasons"] = screening["reasons"]
                 entry["status"] = ("CAPTURE_COMPLETE_REVIEW_PENDING"
                                    if not screening["reasons"] else "QC_REJECTED_RETAINED")
-            if entry["status"] != "CAPTURE_COMPLETE_REVIEW_PENDING" and label != "ble-passive":
+            if entry["status"] != "CAPTURE_COMPLETE_REVIEW_PENDING":
                 failed = True
             write_manifest(folder, manifest)
             print(f"{label}: {entry['status']}", flush=True)
@@ -233,6 +233,8 @@ def run_session(protocol: str, name: str, serial: str, root: Path) -> int:
                 attempt["status"] = "INTERRUPTED"
         print(f"Session stopped: {exc}. Keep partial files; see local logs.", file=sys.stderr)
     finally:
+        manifest.setdefault("eo_ec_comparison_eligible", False)
+        manifest.setdefault("m03_sample_alignment_verified", False)
         manifest["ended_utc"] = utc()
         manifest["artifacts"] = {p.name: sha256(p) for p in sorted(folder.iterdir())
                                  if p.is_file() and p.name not in ("manifest.json", "manifest.tmp")}
