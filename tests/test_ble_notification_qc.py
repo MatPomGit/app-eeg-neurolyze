@@ -35,6 +35,7 @@ class NotificationQCTests(unittest.TestCase):
             self.assertEqual(report["adjacent_repeated_primary_indices"], 1)
             self.assertIsNone(report["packet_loss_estimate"])
             self.assertAlmostEqual(report["largest_host_notification_gap_seconds"], 1.99)
+            self.assertAlmostEqual(report["host_notification_interval_std_seconds"], 0.99)
             output = Path(folder) / "summary.json"
             write_notification_summary(source, output)
             self.assertNotIn("payload_hex", output.read_text())

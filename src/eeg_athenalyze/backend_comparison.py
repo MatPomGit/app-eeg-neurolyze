@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 from pathlib import Path
+from statistics import pstdev
 
 from eeg_athenalyze.archive import load_recording
 from eeg_athenalyze.ble_notification_qc import summarize_notification_journal
@@ -20,6 +20,7 @@ def compare_sequential_sources(ble_jsonl: Path, brainflow_eegz: Path) -> dict[st
     timestamps = eeg.timestamps_seconds
     duplicates = sum(b == a for a, b in zip(timestamps, timestamps[1:]))
     backwards = sum(b < a for a, b in zip(timestamps, timestamps[1:]))
+    intervals = [b - a for a, b in zip(timestamps, timestamps[1:])]
     sample_count = len(eeg.samples_uv)
     recorded_span = timestamps[-1] - timestamps[0] if len(timestamps) > 1 else None
     ble_host_span = (
@@ -41,6 +42,7 @@ def compare_sequential_sources(ble_jsonl: Path, brainflow_eegz: Path) -> dict[st
             "eeg_tag_count": ble["eeg_tag_count"],
             "nominal_eeg_sample_positions": ble["nominal_eeg_sample_positions"],
             "host_receive_span_seconds": ble_host_span,
+            "host_notification_interval_std_seconds": ble["host_notification_interval_std_seconds"],
             "largest_host_notification_gap_seconds": ble["largest_host_notification_gap_seconds"],
         },
         "brainflow": {
@@ -48,6 +50,8 @@ def compare_sequential_sources(ble_jsonl: Path, brainflow_eegz: Path) -> dict[st
             "nominal_sampling_rate_hz": eeg.sample_rate_hz,
             "channel_names": list(eeg.channel_names),
             "source_timestamp_span_seconds": recorded_span,
+            "source_interval_std_seconds": pstdev(intervals) if intervals else None,
+            "largest_source_interval_seconds": max(intervals) if intervals else None,
             "duplicate_adjacent_source_timestamps": duplicates,
             "backwards_source_timestamps": backwards,
         },
@@ -55,6 +59,9 @@ def compare_sequential_sources(ble_jsonl: Path, brainflow_eegz: Path) -> dict[st
             "direct_sample_equality_tested": False,
             "same_session": False,
             "packet_loss_estimate": None,
+            "inter_backend_clock_drift_ppm": None,
+            "inter_backend_latency_seconds": None,
+            "sample_alignment_error": None,
             "physical_timing_verified": False,
             "hardware_validated": False,
             "interpretation": "Independent sessions can support diagnostic comparison only; counts and clocks must not be aligned or subtracted to infer BLE packet loss.",

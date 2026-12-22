@@ -1,8 +1,11 @@
 """Offline protocol and argument tests. No real device is accessed."""
+import json
+import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
-from eeg_athenalyze.collect_author_eeg import acquisition_args, main, plan, screen_capture
+from eeg_athenalyze.collect_author_eeg import acquisition_args, main, plan, run_session, screen_capture
 
 class CollectorTests(unittest.TestCase):
     def test_six_serial_trials_and_passive(self):
@@ -30,13 +33,17 @@ class CollectorTests(unittest.TestCase):
     def test_eoec_separate(self):
         self.assertEqual(plan("eoec"), [("brainflow-eo", 120, "eyes_open"), ("brainflow-ec", 120, "eyes_closed")])
 
-    def test_brainflow_qc_rejects_partial_and_contact_artifacts(self):
-        report = {"checks": {"four_channels": True, "has_samples": True,
+    def brainflow_report(self):
+        return {"checks": {"four_channels": True, "has_samples": True,
                              "timestamp_monotonic": True},
                   "recording_elapsed_seconds": 120, "sampling_rate_nominal_hz": 256,
                   "sample_count": 30720, "suspected_long_intervals": 0,
-                  "channel_ranges_uv": {str(i): {"fraction_abs_above_700_uv": 0}
+                  "largest_interval_seconds": 1 / 256,
+                  "channel_ranges_uv": {str(i): {"fraction_abs_above_700_uv": 0,
+                                                     "minimum_uv": -10, "maximum_uv": 10}
                                         for i in range(4)}}
+    def test_brainflow_qc_rejects_partial_and_contact_artifacts(self):
+        report = self.brainflow_report()
         self.assertEqual(screen_capture("brainflow-eo", 120, report)["status"],
                          "SCREEN_PASS_REVIEW_REQUIRED")
         self.assertFalse(screen_capture("brainflow-eo", 120, report)["hardware_validated"])
@@ -48,8 +55,50 @@ class CollectorTests(unittest.TestCase):
                          "SCREEN_REJECT")
         self.assertEqual(screen_capture("brainflow-ec", 120, {})["status"], "SCREEN_REJECT")
 
+    def test_single_large_gap_flat_channel_and_invalid_metrics(self):
+        report = self.brainflow_report()
+        gap = dict(report, suspected_long_intervals=1, largest_interval_seconds=0.3)
+        self.assertIn("large_source_timestamp_gap", screen_capture("brainflow-eo", 120, gap)["reasons"])
+        report["channel_ranges_uv"]["0"]["maximum_uv"] = -10
+        self.assertIn("flat_or_invalid_channel:0", screen_capture("brainflow-eo", 120, report)["reasons"])
+        malformed = dict(self.brainflow_report(), suspected_long_intervals=-1)
+        self.assertIn("suspected_timestamp_gaps", screen_capture("brainflow-eo", 120, malformed)["reasons"])
+
+    def test_session_keeps_files_and_records_contact_when_qc_fails(self):
+        def fake_command(args, log, timeout):
+            log.write_text("test fixture", encoding="utf-8")
+            if "--output" in args:
+                Path(args[args.index("--output") + 1]).write_bytes(b"fixture")
+            return 0
+
+        inputs = ["", "", "", "adequate", "no", "", "poor", "yes", ""]
+        with tempfile.TemporaryDirectory() as root:
+            with patch("eeg_athenalyze.collect_author_eeg.version", return_value="fixture"), \
+                 patch("eeg_athenalyze.collect_author_eeg.subprocess.run", side_effect=[
+                     SimpleNamespace(returncode=0, stdout="test-sha"),
+                     SimpleNamespace(returncode=0, stdout="")]), \
+                 patch("eeg_athenalyze.collect_author_eeg.command", side_effect=fake_command), \
+                 patch("eeg_athenalyze.collect_author_eeg.time.sleep"), \
+                 patch("builtins.input", side_effect=inputs), \
+                 patch("eeg_athenalyze.hardware_validation.assess_archive",
+                       side_effect=[ValueError("test QC error"), self.brainflow_report()]):
+                self.assertEqual(run_session("eoec", "", "", Path(root)), 1)
+            folder = next(Path(root).iterdir())
+            manifest = json.loads((folder / "manifest.json").read_text())
+            self.assertEqual(manifest["status"], "INCOMPLETE")
+            self.assertFalse(manifest["eo_ec_comparison_eligible"])
+            eo, ec = manifest["attempts"]
+            self.assertEqual(eo["status"], "QC_ERROR_RETAINED")
+            self.assertEqual(ec["status"], "QC_REJECTED_RETAINED")
+            self.assertEqual(eo["contact_check"]["observed_contact"], "adequate")
+            self.assertEqual(ec["contact_check"]["placement_adjusted"], "yes")
+            self.assertIn("operator_contact_not_confirmed", ec["screen_reasons"])
+            for attempt in (eo, ec):
+                self.assertTrue((folder / attempt["file"]).exists())
+                self.assertEqual(attempt["sha256"], manifest["artifacts"][attempt["file"]])
+
     def test_m03_host_clock_is_not_packet_loss(self):
-        report = {"notification_count": 100, "parsed_notification_count": 100,
+        report = {"notification_count": 601, "parsed_notification_count": 601,
                   "eeg_tag_count": 50, "first_host_monotonic_seconds": 100.,
                   "last_host_monotonic_seconds": 160.,
                   "largest_host_notification_gap_seconds": 0.1}

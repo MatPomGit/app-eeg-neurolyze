@@ -34,6 +34,8 @@ def summarize_notification_journal(source: Path) -> dict[str, object]:
     primary_by_characteristic: Counter[str] = Counter()
     prev_time = None
     longest_host_gap = 0.0
+    interval_count = 0
+    interval_mean = interval_m2 = 0.0
     first_time = last_time = None
     with Path(source).open("rb") as stream:
         for line in stream:
@@ -63,7 +65,13 @@ def summarize_notification_journal(source: Path) -> dict[str, object]:
             if first_time is None:
                 first_time = t
             if prev_time is not None:
-                longest_host_gap = max(longest_host_gap, t - prev_time)
+                delta = t - prev_time
+                longest_host_gap = max(longest_host_gap, delta)
+                # Online population variance; preserve bounded memory.
+                interval_count += 1
+                residual = delta - interval_mean
+                interval_mean += residual / interval_count
+                interval_m2 += residual * (delta - interval_mean)
             prev_time = last_time = t
             by_characteristic[characteristic] += 1
             try:
@@ -101,6 +109,7 @@ def summarize_notification_journal(source: Path) -> dict[str, object]:
         "characteristic_notifications": dict(sorted(by_characteristic.items())),
         "first_host_monotonic_seconds": first_time,
         "last_host_monotonic_seconds": last_time,
+        "host_notification_interval_std_seconds": math.sqrt(max(0.0, interval_m2 / interval_count)) if interval_count else None,
         "largest_host_notification_gap_seconds": longest_host_gap if total > 1 else None,
         "first_parsed_packet_index": primary_indices[0] if primary_indices else None,
         "last_parsed_packet_index": primary_indices[-1] if primary_indices else None,

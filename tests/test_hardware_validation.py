@@ -31,6 +31,7 @@ class HardwareValidationTests(unittest.TestCase):
             )
             archive = save_recording(measured, root / "measured.eegz")
             report = assess_archive(archive, root / "qc.json")
+            self.assertAlmostEqual(report["source_interval_std_seconds"], 0.002)
             self.assertEqual(report["duplicate_timestamp_intervals"], 1)
             self.assertEqual(report["backward_timestamp_intervals"], 0)
             self.assertIsNone(report["median_observed_rate_hz"])
