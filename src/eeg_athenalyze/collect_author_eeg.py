@@ -128,8 +128,8 @@ def run_session(protocol: str, name: str, serial: str, root: Path) -> int:
             code = command(acquisition_args(label, duration, output, name, serial),
                            folder / (label + ".log"), duration + 120)
             entry.update(exit_code=code, ended_utc=utc())
-            entry["status"] = "COMPLETE" if code == 0 and output.is_file() else "FAILED"
-            if entry["status"] == "COMPLETE":
+            entry["status"] = "CAPTURE_COMPLETE_QC_PENDING" if code == 0 and output.is_file() else "FAILED"
+            if entry["status"] == "CAPTURE_COMPLETE_QC_PENDING":
                 entry["sha256"] = sha256(output)
                 if is_ble:
                     report = summarize_notification_journal(output)
@@ -139,6 +139,8 @@ def run_session(protocol: str, name: str, serial: str, root: Path) -> int:
                 else:
                     from eeg_athenalyze.hardware_validation import assess_archive
                     assess_archive(output, folder / (label + "-qc.json"))
+                if entry["status"] == "CAPTURE_COMPLETE_QC_PENDING":
+                    entry["status"] = "COMPLETE"
             if entry["status"] != "COMPLETE" and label != "ble-passive":
                 failed = True
             write_manifest(folder, manifest)
