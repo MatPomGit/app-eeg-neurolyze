@@ -37,6 +37,8 @@ def summarize_notification_journal(source: Path) -> dict[str, object]:
     interval_count = 0
     interval_mean = interval_m2 = 0.0
     first_time = last_time = None
+    first_eeg = last_eeg = None
+    largest_eeg_gap = 0.0
     with Path(source).open("rb") as stream:
         for line in stream:
             total += 1
@@ -92,6 +94,12 @@ def summarize_notification_journal(source: Path) -> dict[str, object]:
                 primary_by_characteristic[characteristic] += 1
                 primary_indices.append(int.from_bytes(raw[offset + 1:offset + 3], "little"))
                 offset += frame_length
+            if any(p.tag in (0x11, 0x12) for p in parsed):
+                if first_eeg is None:
+                    first_eeg = t
+                if last_eeg is not None:
+                    largest_eeg_gap = max(largest_eeg_gap, t - last_eeg)
+                last_eeg = t
             eeg_tag_count += sum(p.tag in (0x11, 0x12) for p in parsed)
             nominal_eeg_sample_positions += sum(4 if p.tag == 0x11 else 2 if p.tag == 0x12 else 0 for p in parsed)
             tags.update(f"0x{packet.tag:02x}" for packet in parsed)
@@ -104,6 +112,9 @@ def summarize_notification_journal(source: Path) -> dict[str, object]:
         "primary_frame_count": primary_frame_count,
         "primary_frames_by_characteristic": dict(sorted(primary_by_characteristic.items())),
         "eeg_tag_count": eeg_tag_count,
+        "first_eeg_host_seconds": first_eeg,
+        "last_eeg_host_seconds": last_eeg,
+        "largest_eeg_host_gap_seconds": largest_eeg_gap if first_eeg != last_eeg else None,
         "nominal_eeg_sample_positions": nominal_eeg_sample_positions,
         "adjacent_repeated_primary_indices": sum(a == b for a, b in zip(primary_indices, primary_indices[1:])),
         "characteristic_notifications": dict(sorted(by_characteristic.items())),
