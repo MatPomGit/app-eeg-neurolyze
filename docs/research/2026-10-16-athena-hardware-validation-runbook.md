@@ -53,3 +53,22 @@ The final comparison is possible only when BrainFlow produced a complete EEGZ ar
 ## Issue update evidence (metadata only)
 
 Provide run number, date, system/driver and software versions, firmware if shareable, preset, latency, duration requested/actual, GATT notify capabilities, BLE callback/frame/TAG and EEG sample counts, timestamp duplicate counts, events and error phase. Never upload source bytes, actual EEG or personal identifiers. Human device access and approval are needed to perform the experiment. Physical signal timing, electrode mapping and 50 Hz origin stay blocked until validated.
+
+### Author-only EO/EC collection (Windows 11)
+
+Close all other Muse applications. Wear the headset and keep only one Muse powered on.
+From the repository root, install the current branch in the isolated environment and run:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[muse]"
+.\.venv\Scripts\python.exe -m eeg_athenalyze.collect_author_eeg --consent
+```
+Use the consent option only for your own EEG. The program guides 30 s stabilization, 120 s eyes open, 30 s rest and 120 s eyes closed. EO and EC are **separate physical connections and archives**, not one uninterrupted recording. Keep the requested condition until each run finishes. Local output is under `$HOME/EEG-Neurolyze/measurements` and includes EEGZ, quality reports, logs and a SHA-256 manifest. Failed attempts and partial journals are retained. The program never substitutes simulated data, uploads data, or claims hardware validation.
+
+Optional M03 diagnostics: install Bleak in the same environment, then run:
+```powershell
+.\.venv\Scripts\python.exe -m pip install bleak
+.\.venv\Scripts\python.exe -m eeg_athenalyze.collect_author_eeg --protocol m03 --name "MuseS-C87B" --consent
+```
+Replace the example name with the advertised headset name. GATT inspection and a passive capture precede three serial BLE/BrainFlow pairs of 60 s each (p21, default latency). The manifest records failures and completed attempts. Review technical quality before interpreting any results. The measured-data BIDS exporter remains unavailable.
